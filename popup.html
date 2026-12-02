@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>BarCrop</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="icons/icon48.png" alt="">
+      <div>
+        <h1>BarCrop</h1>
+        <p>Removes black bars from videos</p>
+      </div>
+    </div>
+    <label class="switch" title="Turn BarCrop on or off (Alt+B)">
+      <input type="checkbox" id="enabled" aria-label="BarCrop on">
+      <span></span>
+    </label>
+  </header>
+
+  <section class="status" id="status" aria-live="polite">
+    <div class="status-title"><i class="dot"></i><span id="statusTitle">Checking this tab…</span></div>
+    <div class="status-detail" id="statusDetail"></div>
+  </section>
+
+  <section class="group">
+    <h2>Mode</h2>
+    <div class="seg" id="mode" role="group" aria-label="Mode">
+      <button type="button" data-value="auto">Auto</button>
+      <button type="button" data-value="manual">Manual zoom</button>
+    </div>
+    <p class="hint" id="modeHint"></p>
+  </section>
+
+  <section class="group" id="autoOptions">
+    <h2>Auto zoom</h2>
+    <div class="seg" id="fill" role="group" aria-label="Auto zoom">
+      <button type="button" data-value="width">Fill width</button>
+      <button type="button" data-value="screen">Fill screen</button>
+      <button type="button" data-value="fit">Fit picture</button>
+    </div>
+    <p class="hint" id="fillHint"></p>
+  </section>
+
+  <section class="group">
+    <div class="slider">
+      <label for="zoom">Zoom</label>
+      <input type="range" id="zoom" min="100" max="200" step="1">
+      <output id="zoomOut" for="zoom">100%</output>
+    </div>
+    <button type="button" class="chip" id="fillWidth">Fill screen width</button>
+    <p class="hint" id="zoomHint"></p>
+  </section>
+
+  <section class="checks">
+    <label><input type="checkbox" id="fullscreenOnly"> Only zoom in full screen</label>
+    <label><input type="checkbox" id="showButton"> Show a button in YouTube's player bar</label>
+  </section>
+
+  <footer>
+    <div><kbd>Alt</kbd> + scroll: zoom this video in / out, 2% per notch</div>
+    <div><kbd>Alt</kbd>+<kbd>0</kbd> undo that zoom &nbsp; <kbd>Alt</kbd>+<kbd>M</kbd> auto / manual &nbsp; <kbd>Alt</kbd>+<kbd>B</kbd> on / off</div>
+    <div><kbd>Alt</kbd>+<kbd>=</kbd> / <kbd>Alt</kbd>+<kbd>-</kbd> also zoom 2% (<kbd>Shift</kbd> for 10%)</div>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

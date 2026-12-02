@@ -1,0 +1,50 @@
+# keys and secrets
+*.key
+*.pem
+*.jks
+*.keystore
+key.properties
+secrets*.toml
+!secrets*.example.toml
+*token*.json
+*client_secret*.json
+.env
+.env.*
+!.env.example
+
+# owner working notes and local tooling
+COST-REPORT*
+*.bak*
+.claude/settings.local.json
+.claude/hooks/*
+!.claude/hooks/notes_sync.py
+
+# personal data and generated folders
+logs/
+reports/
+downloads/
+*.log
+*.db
+*.sqlite
+cache/
+.cache/
+
+# build output
+build/
+dist/
+out/
+obj/
+bin/
+*.apk
+*.zip
+*.exe
+*.crx
+__pycache__/
+*.pyc
+
+# re-downloadable
+.venv/
+venv/
+node_modules/
+models/
+.wrangler/
