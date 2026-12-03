@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "BarCrop",
   "short_name": "BarCrop",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "Zooms away black bars in videos on any site so the picture fills the width of wide screens and projectors.",
   "permissions": ["storage"],
   "icons": {

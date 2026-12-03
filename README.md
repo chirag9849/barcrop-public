@@ -6,31 +6,41 @@ set to a custom wide resolution, full-screen films then fill the whole width ins
 bars on all four sides. It is also useful on a normal 16:9 screen for letterboxed films and
 trailers.
 
+![A 2.39:1 film on a 21:9 screen: BarCrop off (top) and on (bottom). Test pattern, not a real film.](docs/before-after.png)
+
+*A 2.39:1 film on a 21:9 screen: BarCrop off (top) and on (bottom). Test pattern, not a real film.*
+
 **Who it's for:** anyone who watches video in Brave, Chrome or Edge and is tired of black bars,
 especially on wide screens and projectors.
 
-![BarCrop screenshot](docs/screenshot.png)
-
 ## What it needs
 
-A Chromium browser (Brave, Chrome, Edge) that supports Manifest V3 extensions. No build step, no
-packages to install, nothing to download.
+A Chromium browser (Brave, Chrome or Edge) that supports Manifest V3 extensions, on Windows,
+macOS or Linux. The same folder works on all of them. There is no build step and no package to
+install. It has been tried on Windows (Brave) and on Linux (Chromium, in the automated test). It
+has not been tried on a Mac yet. On a Mac, the Alt key in the shortcuts below is the Option key.
 
-## Install in Brave (or Chrome)
+## Install
 
-1. Download the latest `barcrop-vX.Y.Z.zip` from the [Releases page](../../releases) and unzip it somewhere
-   permanent (Brave loads it from there every time), or clone this repository with `git clone`.
-2. Open `brave://extensions` (Chrome: `chrome://extensions`).
-3. Turn on **Developer mode** (top right).
+1. Download the latest `barcrop-vX.Y.Z.zip` from the [Releases page](../../releases)
+   and unzip it somewhere permanent (the browser loads it from there every time), or clone this
+   repository with `git clone`.
+2. Open the extensions page: `brave://extensions`, `chrome://extensions` or `edge://extensions`.
+3. Turn on **Developer mode** (top right in Brave and Chrome, in the left panel in Edge).
 4. Click **Load unpacked** and pick the folder that contains `manifest.json` (the unzipped folder,
    or the top folder of your clone).
 5. Reload any tabs with video that were already open.
+
+To remove it, click **Remove** on its card on the same extensions page. Its settings are removed
+with it.
 
 ## Which sites
 
 Any site with a video. On installing, Brave warns that the extension can "read and change
 data on all websites": that's needed to find the video on every site. It only reads the
-video's picture and never sends anything anywhere.
+video's picture and never sends anything anywhere: it makes no network requests at all. Its
+settings, and the zoom you set for each copy-protected site, stay in the browser's own extension
+storage on your computer.
 
 **Netflix, Prime Video, Hotstar and other copy-protected (DRM) video:** the browser
 hides these pictures from extensions, so Auto can't measure the bars. Alt + scroll over
@@ -48,6 +58,8 @@ current video only; the next video starts fresh, and **Alt + 0** undoes it. (On 
 sites it is kept for the whole site instead, as described above.)
 
 ## Two modes
+
+![The BarCrop popup: Auto mode found bars and zoomed to 133%](docs/screenshot.png)
 
 - **Auto** (default): measures the black bars in each video and zooms to match.
   - *Fill width* (default): always fills the screen width; may trim a little off the top and bottom.
@@ -79,12 +91,12 @@ full screen.
 There is also a BarCrop button in the YouTube player bar, and the toolbar popup shows what
 was detected.
 
-Auto mode can't read DRM-protected videos (YouTube Movies purchases/rentals); use Manual zoom for those.
-
 ## Limits
 
-- Copy-protected (DRM) video can't be measured, so Auto does nothing there. Use Alt + scroll
-  (saved per site) or Manual zoom.
+- Copy-protected (DRM) video, including YouTube Movies purchases and rentals, can't be
+  measured, so Auto does nothing there. Use Alt + scroll (saved per site) or Manual zoom.
+- The same goes for a video the site loads from another address that doesn't allow pages to
+  read it. The popup then says "Can't read this video's picture".
 - Very wide films (2.39:1) still show thin bars at the top and bottom in *Fill width* on most
   screens, because the film is wider than the screen. *Fill screen* removes them by trimming
   the sides.
@@ -93,22 +105,40 @@ Auto mode can't read DRM-protected videos (YouTube Movies purchases/rentals); us
 - Films that change shape between shots may re-zoom after about 15 seconds.
 - Zooming a 1080p stream far past about 135% looks slightly soft. Set the stream quality
   by hand if the site picks a low one.
+- When the video element itself is full screen (the player's own full screen button on a plain
+  site), the on-screen zoom note can't be shown. The popup still shows the zoom.
+- Players built as closed web components (a closed shadow root, which pages can't look into)
+  are not found. Open ones are.
 - Not in the Chrome Web Store: it is installed with Load unpacked, as above.
 
 ## Testing
 
-`node tools/browser_test.js` loads the extension into a headless Chromium, plays two generated
-test videos (one with bars, one without) and checks that only the barred one is zoomed. It needs
-Node.js, ffmpeg and the `playwright` package with its Chromium. From the repository's top folder:
+The test files are in the repository, not in the release zip, so clone the repository to run
+them. `node tools/browser_test.js` loads the extension into a headless Chromium and plays generated
+test videos. It checks that only a video with bars is zoomed, that dark areas inside the picture
+are not taken for bars, and that the zoom also works when the video element itself is in full
+screen and when the video sits inside a web component (a shadow root). It needs Node.js 20 or
+later and ffmpeg. `package.json` pins the version of Playwright (the browser automation library)
+that the test uses. From the repository's top folder:
 
 ```bash
-npm install playwright
-npx playwright install chromium
-node tools/browser_test.js
+npm ci
+npx playwright install --with-deps chromium
+npm test
 ```
 
-The test also redraws `docs/screenshot.png`. If headless Chromium won't load the extension on
-your system, run it as `xvfb-run node tools/browser_test.js`.
+`--with-deps` also installs the system libraries Chromium needs on a fresh Linux machine. `npm ci`
+adds a `node_modules` folder, so test in a separate clone from the one your browser loads.
+
+The same test runs on GitHub Actions for every change to the extension's files
+(`.github/workflows/test.yml`).
+
+`npm run screenshots` runs the same test and also redraws the two pictures in `docs/`. A normal
+run writes them to a temp folder, so the clone stays clean.
+
+If headless Chromium won't load the extension on your system, run the test in a visible browser
+on a virtual screen: `BC_HEADED=1 xvfb-run -a node tools/browser_test.js`. `BC_HEADED=1` opens a
+normal browser window; `xvfb-run` gives it a virtual screen.
 
 ## Licence
 

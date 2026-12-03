@@ -124,17 +124,21 @@ function renderStatus(st) {
         detail = 'Too dark to measure right now. If this never changes, use Manual zoom.';
         break;
       case 'protected':
-      case 'blocked':
+      case 'blocked': {
+        // protected = copy-protected (DRM); blocked = served from another site that doesn't let pages read it
+        const what = st.state === 'protected' ? 'Protected video (DRM)' : "Can't read this video's picture";
         if (st.siteZoom) {
           tone = 'good';
-          title = `Protected video: ${st.host} zoom ${st.siteZoom}%`;
+          title = `${what}: ${st.host} zoom ${st.siteZoom}%`;
           detail = 'Remembered for this site. Alt + scroll to change it, Alt+0 to clear it.';
         } else {
           tone = 'busy';
-          title = 'Protected video (DRM)';
-          detail = `Auto can't see this picture. Alt + scroll over it to set a zoom for ${st.host}; it's remembered.`;
+          title = what;
+          detail = (st.state === 'protected' ? '' : 'The site serves it from another address that blocks reading. ') +
+            `Auto can't see this picture. Alt + scroll over it to set a zoom for ${st.host}; it's remembered.`;
         }
         break;
+      }
       case 'none':
         tone = 'good';
         title = 'No black bars in this video';

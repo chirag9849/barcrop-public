@@ -1,0 +1,13 @@
+{
+  "name": "barcrop",
+  "private": true,
+  "description": "Development tools for the BarCrop browser extension. The extension itself needs no packages.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node tools/browser_test.js",
+    "screenshots": "node tools/browser_test.js --screenshots"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

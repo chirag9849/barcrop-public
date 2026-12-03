@@ -1,0 +1,46 @@
+name: test
+
+on:
+  push:
+    paths:
+      - content.js
+      - popup.*
+      - manifest.json
+      - CHANGELOG.md
+      - package.json
+      - package-lock.json
+      - tools/browser_test.js
+      - .github/workflows/**
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extension:
+    # Runs in the public repo only, so notes-only pushes to the private repo cost nothing.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Syntax check
+        run: node --check content.js && node --check popup.js && node --check tools/browser_test.js
+      - name: Manifest and changelog agree
+        run: |
+          v=$(node -p "require('./manifest.json').version")
+          head=$(grep -m1 -oE '^## v[0-9][^ ]*' CHANGELOG.md | cut -c4-)
+          echo "manifest $v, newest changelog entry $head"
+          test "v$v" = "$head"
+      - name: Install test tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Browser test, three runs in a row (loads the extension, checks Auto zoom)
+        run: for i in 1 2 3; do echo "run $i"; npm test || exit 1; done

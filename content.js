@@ -41,10 +41,12 @@
   const MIN_BAR = 0.01;         // bars thinner than 1% are treated as no bar
   const TRIM = 0.005;           // extra trim on barred edges so no dark line is left
   const TOL = 0.012;            // two measurements within 1.2% are "the same"
-  const SYM_TOL = 0.02;         // bars within 2% of each other count as symmetric
+  const SYM_TOL = 0.02;         // bars further apart than 2% are cut to the smaller one
   const HITS_FIRST = 3;         // matching frames needed to start cropping (~1.5 s)
   const HITS_TIGHTEN = 6;       // ...to crop further later on (~3 s)
-  const HITS_ASYM = 16;         // ...when the bars are lopsided (~8 s)
+  const HITS_ASYM = 16;         // ...when the measured bars were lopsided (~8 s): such frames
+                                //    are usually a dark shot, so they wait as long as before, and
+                                //    lopsided bars seen that long are taken as they are (as in 2.0.1)
   const HITS_SETTLED = 30;      // ...once this video has shown a taller picture (~15 s), so
                                 //    films that switch shape between shots don't pump the zoom
   const HITS_EXPAND = 2;        // frames showing picture inside the cropped area before backing off
@@ -74,6 +76,8 @@ video[data-barcrop]{transition:transform .2s ease-out}
   let candidateHits = 0;
   let expandHits = 0;
   let expanded = false;       // the crop has had to back off at least once in this video
+  let oddCandidate = null;    // lopsided bars as measured, before measure() centred them
+  let oddHits = 0;
   let override = null;        // zoom % set with Alt + scroll for the current video only
   let lastFrameTime = -1;
   let lastSrc = '';
@@ -87,11 +91,21 @@ video[data-barcrop]{transition:transform .2s ease-out}
   let osdEl = null;
   let osdTimer = 0;
 
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d', { willReadFrequently: true, alpha: false });
+  // Drawing a frame from another site (no CORS) taints a canvas for good, so a new one
+  // is made after that; otherwise every later video on the page would read as blocked.
+  let canvas, ctx;
+  function freshCanvas() {
+    canvas = document.createElement('canvas');
+    ctx = canvas.getContext('2d', { willReadFrequently: true, alpha: false });
+  }
+  freshCanvas();
 
   const styleEl = document.createElement('style');
   styleEl.id = 'barcrop-style';
+  // Page styles don't reach inside a web component (shadow root), so a video found in
+  // one gets the same rules in a second style element placed in its root.
+  const shadowStyle = document.createElement('style');
+  let shadowScan = 0;
 
   const ro = new ResizeObserver(() => { snap(); layout(); });
 
@@ -103,11 +117,9 @@ video[data-barcrop]{transition:transform .2s ease-out}
 
   function onStorageChange(changes, area) {
     if (area !== 'local') return;
-    const prevMode = settings.mode;
     for (const [key, { newValue }] of Object.entries(changes)) {
       if (key in DEFAULTS) settings[key] = newValue === undefined ? DEFAULTS[key] : newValue;
     }
-    void prevMode; // detection runs in both modes, so switching keeps what was measured
     layout();
     updateButton();
   }
@@ -162,12 +174,18 @@ video[data-barcrop]{transition:transform .2s ease-out}
       return { dark: true };
     }
     const z = (f) => (f < MIN_BAR ? 0 : f);
-    return {
-      t: z(rr[0] / h),
-      b: z((h - 1 - rr[1]) / h),
-      l: z(cr[0] / w),
-      r: z((w - 1 - cr[1]) / w),
-    };
+    // Bars baked into a video are centred: the same size top and bottom, and left and right.
+    // A dark area on one side only, such as a night sky or a dark wall in a shot, is
+    // picture, so lopsided bars are cut to the smaller one.
+    let t = rr[0] / h, b = (h - 1 - rr[1]) / h, l = cr[0] / w, r = (w - 1 - cr[1]) / w;
+    // `odd` marks such a frame so it keeps the old, slower vote counts (see feed()).
+    const odd = Math.abs(t - b) > SYM_TOL || Math.abs(l - r) > SYM_TOL;
+    if (Math.abs(l - r) > SYM_TOL) l = r = Math.min(l, r);
+    // `raw` keeps lopsided top and bottom bars as measured: if they stay the same for ~8 s,
+    // they are real off-centre letterboxing (see feed()). The sides are always centred.
+    const raw = Math.abs(t - b) > SYM_TOL ? { t: z(t), b: z(b), l: z(l), r: z(r) } : null;
+    if (raw) t = b = Math.min(t, b);
+    return { t: z(t), b: z(b), l: z(l), r: z(r), odd, raw };
   }
 
   // Longest stretch of picture lines, bridging short dark gaps, so burned-in
@@ -187,7 +205,6 @@ video[data-barcrop]{transition:transform .2s ease-out}
     Math.abs(a.t - b.t) <= TOL && Math.abs(a.b - b.b) <= TOL &&
     Math.abs(a.l - b.l) <= TOL && Math.abs(a.r - b.r) <= TOL;
   const exposes = (d, c) => d.t < c.t - TOL || d.b < c.b - TOL || d.l < c.l - TOL || d.r < c.r - TOL;
-  const symmetric = (d) => Math.abs(d.t - d.b) <= SYM_TOL && Math.abs(d.l - d.r) <= SYM_TOL;
   const isZero = (c) => !c.t && !c.b && !c.l && !c.r;
 
   function resetDetection() {
@@ -197,6 +214,8 @@ video[data-barcrop]{transition:transform .2s ease-out}
     candidateHits = 0;
     expandHits = 0;
     expanded = false;
+    oddCandidate = null;
+    oddHits = 0;
     override = null;            // a new video starts back on Auto / Manual
     lastFrameTime = -1;
     detectState = 'waiting';
@@ -227,12 +246,20 @@ video[data-barcrop]{transition:transform .2s ease-out}
       if (!locked) detectState = 'dark';
       return;
     }
+    // Lopsided bars that stay the same for HITS_ASYM frames are real, off-centre bars
+    // (2.0.1 took them too); until then only their centred part is used.
+    const raw = r.raw || r;
+    if (!r.raw) { oddCandidate = null; oddHits = 0; }
+    else if (oddCandidate && same(oddCandidate, raw)) oddHits++;
+    else { oddCandidate = raw; oddHits = 1; }
+    const oddSure = !!r.raw && oddHits >= HITS_ASYM;
     if (!locked) {
       detectState = 'waiting';
-      vote(r, symmetric(r) ? HITS_FIRST : HITS_TIGHTEN);
+      if (oddSure) setCrop(raw);
+      else vote(r, r.odd ? HITS_TIGHTEN : HITS_FIRST); // measure() already makes the bars centred
       return;
     }
-    if (exposes(r, crop)) {
+    if (exposes(raw, crop)) { // picture inside the cropped area (as measured, not centred)
       candidate = null;
       candidateHits = 0;
       if (++expandHits >= HITS_EXPAND) {
@@ -245,18 +272,28 @@ video[data-barcrop]{transition:transform .2s ease-out}
       return;
     }
     expandHits = 0;
-    if (same(r, crop)) {
+    const keep = same(raw, crop) || (!oddSure && same(r, crop));
+    if (keep) {
       candidate = null;
       candidateHits = 0;
       return;
     }
-    vote(r, !symmetric(r) ? HITS_ASYM : expanded ? HITS_SETTLED : HITS_TIGHTEN);
+    if (oddSure) { setCrop(raw); return; }
+    vote(r, r.odd ? HITS_ASYM : expanded ? HITS_SETTLED : HITS_TIGHTEN);
   }
 
   // ---------------------------------------------------------------- zooming
 
+  // The full-screen element. Inside a web component the document only reports the
+  // component's host, so step into open shadow roots to the real element.
+  function fullscreenEl() {
+    let el = document.fullscreenElement || document.webkitFullscreenElement || null;
+    while (el && el.shadowRoot && el.shadowRoot.fullscreenElement) el = el.shadowRoot.fullscreenElement;
+    return el;
+  }
+
   function isFullscreen() {
-    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+    return !!fullscreenEl();
   }
 
   // True when the video has black bars baked in at both the top and the bottom.
@@ -301,7 +338,10 @@ video[data-barcrop]{transition:transform .2s ease-out}
 
     const vw = video.videoWidth, vh = video.videoHeight;
     const ew = video.offsetWidth, eh = video.offsetHeight;
-    const pw = player.clientWidth, ph = player.clientHeight;
+    // When the <video> itself is full screen (a plain player's own button), the browser
+    // forces transform:none on it, so the zoom becomes a crop of the picture (viewBox).
+    const self = fullscreenEl() === video;
+    const pw = self ? ew : player.clientWidth, ph = self ? eh : player.clientHeight;
     if (!vw || !vh || !ew || !eh || !pw || !ph) return none;
 
     const c = effectiveCrop();
@@ -336,7 +376,13 @@ video[data-barcrop]{transition:transform .2s ease-out}
     const offY = ((c.t - c.b) / 2) * rh;
     const tx = pw / 2 - (pos.x + ew / 2) - s * offX;
     const ty = ph / 2 - (pos.y + eh / 2) - s * offY;
-    return { s, tx, ty };
+    if (!self) return { s, tx, ty };
+    // The part of the picture that stays on screen, in the video's own pixels.
+    const cx = vw / 2 + offX / k, cy = vh / 2 + offY / k;
+    const hw = ew / (s * k) / 2, hh = eh / (s * k) / 2;
+    const cl = (v, max) => Math.min(max, Math.max(0, v));
+    const box = [cl(cy - hh, vh), cl(vw - cx - hw, vw), cl(vh - cy - hh, vh), cl(cx - hw, vw)];
+    return { s, tx: 0, ty: 0, viewBox: box.map((v) => `${v.toFixed(1)}px`).join(' ') };
   }
 
   function snap() { snapUntil = performance.now() + SNAP_MS; }
@@ -346,13 +392,21 @@ video[data-barcrop]{transition:transform .2s ease-out}
     const t = computeTransform();
     applied = t;
     let css = BASE_CSS;
-    if (t.s !== 1) {
+    if (t.viewBox) {
+      css += `video[data-barcrop]{object-view-box:inset(${t.viewBox})!important}`;
+    } else if (t.s !== 1) {
       css += `video[data-barcrop]{transform:translate(${t.tx.toFixed(1)}px,${t.ty.toFixed(1)}px) scale(${t.s.toFixed(4)})!important;transform-origin:50% 50%!important}` +
              `[data-barcrop-player]{overflow:hidden!important}`;
     }
     if (performance.now() < snapUntil) css += 'video[data-barcrop]{transition:none!important}';
-    if (css !== lastCss) { styleEl.textContent = css; lastCss = css; }
+    if (css !== lastCss) { styleEl.textContent = css; shadowStyle.textContent = css; lastCss = css; }
     if (!styleEl.isConnected) (document.head || document.documentElement).appendChild(styleEl);
+    const root = video && video.getRootNode();
+    if (root && root !== document && root.host) {
+      if (shadowStyle.parentNode !== root) root.prepend(shadowStyle);
+    } else if (shadowStyle.isConnected) {
+      shadowStyle.remove();
+    }
   }
 
   // ---------------------------------------------------------------- player UI
@@ -415,8 +469,11 @@ video[data-barcrop]{transition:transform .2s ease-out}
   function osd(text) {
     if (!player || !text) return;
     // Inside the full-screen element (or the page) so it shows on any site.
-    const fs = document.fullscreenElement || document.webkitFullscreenElement;
-    const host = IS_YT ? player : (fs && fs.tagName !== 'VIDEO' ? fs : document.body || document.documentElement);
+    const fs = fullscreenEl();
+    // A full-screen <video> covers the whole page and can't hold a child, so the note
+    // could only sit hidden behind it. The popup still shows the zoom.
+    if (fs && fs.tagName === 'VIDEO') { if (osdEl) osdEl.classList.remove('show'); return; }
+    const host = IS_YT ? player : (fs || document.body || document.documentElement);
     if (!osdEl || !osdEl.isConnected || osdEl.parentNode !== host) {
       if (osdEl) osdEl.remove();
       osdEl = document.createElement('div');
@@ -447,9 +504,10 @@ video[data-barcrop]{transition:transform .2s ease-out}
     if (override != null) return `Zoom ${override}% for this video · Alt+0 to undo`;
     if (settings.mode === 'manual') return `Manual zoom ${settings.manualZoom}% for every video`;
     if (isProtected()) {
+      const what = detectState === 'protected' ? 'Protected video' : "Can't read this video";
       return siteZoom()
-        ? `Protected video · ${HOST} zoom ${siteZoom()}% (remembered)`
-        : `Protected video · Alt + scroll sets a zoom for ${HOST}`;
+        ? `${what} · ${HOST} zoom ${siteZoom()}% (remembered)`
+        : `${what} · Alt + scroll sets a zoom for ${HOST}`;
     }
     if (settings.fullscreenOnly && !isFullscreen()) return 'Auto · zooms in full screen';
     const fill = { width: 'fill width', screen: 'fill screen', fit: 'fit picture' }[settings.fill] || 'fill width';
@@ -543,21 +601,41 @@ video[data-barcrop]{transition:transform .2s ease-out}
   function findVideo() {
     if (IS_YT) return document.querySelector('#movie_player video');
     let best = null, bestArea = MIN_VIDEO_AREA - 1;
-    for (const v of document.querySelectorAll('video')) {
-      const area = v.offsetWidth * v.offsetHeight;
-      if (area > bestArea) { best = v; bestArea = area; }
-    }
+    const pick = (list) => {
+      for (const v of list) {
+        const area = v.offsetWidth * v.offsetHeight;
+        if (area > bestArea) { best = v; bestArea = area; }
+      }
+    };
+    pick(document.querySelectorAll('video'));
+    // Players built as web components keep their <video> in a shadow root. Those are
+    // looked for only when the page has no video big enough, and only every 2 s (it walks
+    // the page).
+    if (!best && ++shadowScan % 4 === 1) pick(videosInShadows(document));
     // Keep the current one unless it's gone or something much bigger appeared,
     // so small previews starting up don't steal it.
     if (video && video.isConnected && video.offsetWidth * video.offsetHeight >= bestArea * 0.6) return video;
     return best;
   }
 
+  function videosInShadows(root, out = []) {
+    for (const el of root.querySelectorAll('*')) {
+      const sr = el.shadowRoot; // open shadow roots only; closed ones can't be read
+      if (!sr) continue;
+      out.push(...sr.querySelectorAll('video'));
+      videosInShadows(sr, out);
+    }
+    return out;
+  }
+
+  // Parent element, stepping out of a shadow root to its host.
+  const up = (n) => n.parentElement || (n.parentNode && n.parentNode.host) || null;
+
   // The box the video is shown in. Zoomed video is clipped to it.
   function findPlayer(v) {
     if (IS_YT) return v.closest('#movie_player');
-    let p = v.parentElement;
-    while (p && p !== document.body && (!p.clientWidth || !p.clientHeight)) p = p.parentElement;
+    let p = up(v);
+    while (p && p !== document.body && (!p.clientWidth || !p.clientHeight)) p = up(p);
     return p || null;
   }
 
@@ -607,7 +685,7 @@ video[data-barcrop]{transition:transform .2s ease-out}
         try {
           feed(measure(video));
         } catch (e) {
-          if (e && e.name === 'SecurityError') detectState = 'blocked';
+          if (e && e.name === 'SecurityError') { detectState = 'blocked'; freshCanvas(); }
         }
       }
     }
@@ -617,7 +695,7 @@ video[data-barcrop]{transition:transform .2s ease-out}
 
   function onKey(e) {
     if (!e.altKey || e.ctrlKey || e.metaKey || !player) return;
-    const el = e.target;
+    const el = (e.composedPath && e.composedPath()[0]) || e.target; // the real box, even inside a shadow root
     if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
     let msg;
     switch (e.code) {
@@ -706,6 +784,7 @@ video[data-barcrop]{transition:transform .2s ease-out}
     if (button) button.remove();
     if (osdEl) osdEl.remove();
     styleEl.remove();
+    shadowStyle.remove();
   }
 
   function init() {
